@@ -26,7 +26,9 @@ fn run(cmd: &mut Command) {
 }
 
 fn main() {
-    let /*mut*/ cc_build = cc::Build::new();
+    println!("cargo:rerun-if-changed=build.rs");
+
+    let mut cc_build = cc::Build::new();
 
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -66,7 +68,7 @@ fn main() {
         .allowlist_type("ck_.*")
         .allowlist_var("CK_.*")
         .wrap_static_fns(true)
-        //.wrap_static_fns_path("extern")
+        .wrap_static_fns_path(out.join("extern"))
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()
         .expect("generate ck bindings");
@@ -75,9 +77,8 @@ fn main() {
         .write_to_file(out.join("bindings.rs"))
         .expect("write ck bindings");
 
-    //cc_build
-        //.file(out.join("extern.c"))
-        //.include(".")
-        //.include(include)
-        //.compile("ck_extern");
+    cc_build
+        .file(out.join("extern.c"))
+        .include(&include)
+        .compile("ck_extern");
 }
