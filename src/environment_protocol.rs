@@ -41,8 +41,8 @@ pub static ENVIRONMENT_RESPONSE_PROTOCOL: LazyLock<MessageProtocol> = LazyLock::
                 (
                     OPEN_MUTEX_OK_MNEMONIC,
                     vec![
-                        usize::MAX.checked_ilog10().unwrap() as usize + 1,
-                        usize::MAX.checked_ilog10().unwrap() as usize + 1,
+                        u64::MAX.checked_ilog10().unwrap() as usize + 1,
+                        u64::MAX.checked_ilog10().unwrap() as usize + 1,
                     ]
                     .into_boxed_slice(),
                 ),
@@ -89,7 +89,7 @@ impl EnvironmentRequest {
 }
 
 pub enum EnvironmentResponse {
-    OpenMutexOk(usize, usize),
+    OpenMutexOk(u64, u64),
     RegisterThreadOk,
     RegisterThreadNameInUse,
     MalformedRequest,
@@ -129,16 +129,16 @@ impl EnvironmentResponse {
         let deserialization = ENVIRONMENT_RESPONSE_PROTOCOL.deserialize(message)?;
         match deserialization.mnemonic() {
             OPEN_MUTEX_OK_MNEMONIC => {
-                let page = deserialization.args()[0].parse::<usize>().map_err(|_| {
+                let page = deserialization.args()[0].parse::<u64>().map_err(|_| {
                     deserialization.wrong_argument_format(
                         0,
-                        "page must be an usize in decimal representation".to_owned(),
+                        "page must be an u64 in decimal representation".to_owned(),
                     )
                 })?;
-                let offset = deserialization.args()[1].parse::<usize>().map_err(|_| {
+                let offset = deserialization.args()[1].parse::<u64>().map_err(|_| {
                     deserialization.wrong_argument_format(
                         1,
-                        "offset must be an usize in decimal representation".to_owned(),
+                        "offset must be an u64 in decimal representation".to_owned(),
                     )
                 })?;
                 Ok(Self::OpenMutexOk(page, offset))
