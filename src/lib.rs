@@ -23,6 +23,7 @@ pub mod constants;
 pub mod util;
 pub mod message_parser;
 pub mod shareable_spsc_ring_buffer;
+pub mod resource_id;
 
 cfg_if::cfg_if! {
     if #[cfg(target_os = "linux")] {
