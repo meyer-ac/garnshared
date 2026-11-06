@@ -12,3 +12,7 @@ uuid = { version = "1.24.1", features = ["v4"] }
 [build-dependencies]
 cc = "1.6.0"
 bindgen = "0.73.2"
+cbindgen = "0.29.4"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cbindgen)'] }

@@ -1,0 +1,7 @@
+language = "C"
+
+include_guard = "GARNSHARED_CK_H"
+style = "tag"
+
+[export]
+include = ["ObservableEvent"]

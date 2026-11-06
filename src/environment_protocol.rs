@@ -89,7 +89,7 @@ impl EnvironmentRequest {
 }
 
 pub enum EnvironmentResponse {
-    OpenMutexOk(u64, u64),
+    OpenMutexOk(usize, usize),
     RegisterThreadOk,
     RegisterThreadNameInUse,
     MalformedRequest,
@@ -129,13 +129,13 @@ impl EnvironmentResponse {
         let deserialization = ENVIRONMENT_RESPONSE_PROTOCOL.deserialize(message)?;
         match deserialization.mnemonic() {
             OPEN_MUTEX_OK_MNEMONIC => {
-                let page = deserialization.args()[0].parse::<u64>().map_err(|_| {
+                let page = deserialization.args()[0].parse::<usize>().map_err(|_| {
                     deserialization.wrong_argument_format(
                         0,
                         "page must be an u64 in decimal representation".to_owned(),
                     )
                 })?;
-                let offset = deserialization.args()[1].parse::<u64>().map_err(|_| {
+                let offset = deserialization.args()[1].parse::<usize>().map_err(|_| {
                     deserialization.wrong_argument_format(
                         1,
                         "offset must be an u64 in decimal representation".to_owned(),

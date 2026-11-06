@@ -6,21 +6,21 @@ use std::fmt::{Display, Formatter};
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::pin::Pin;
-use std::ptr;
 use std::rc::Rc;
 use hashed_type_def::{start_hash_fnv1a, HashedTypeDef};
 use crate::linux::traits::ShmCompatible;
+use crate::observable_event::ObservableEvent;
 
 impl HashedTypeDef for ck::ck_ring_t {
     const TYPE_HASH_NATIVE: u128 = start_hash_fnv1a(b"ck::ck_ring_t");
 }
 
 #[derive(Debug)]
-pub enum ShareableSpscRingBufferError {
+pub enum ShareableObservableBufferError {
     SizeIsZero,
     IncompatibleSize {
         size: usize,
-        usize_size: usize,
+        observable_event_size: usize,
     },
     CacheLinePairSizeIsZero,
     MisalignedCacheLinePairsRing {
@@ -29,7 +29,7 @@ pub enum ShareableSpscRingBufferError {
     },
     MisalignedCacheLinePairsUsize {
         cache_line_pair_size: usize,
-        usize_alignment: usize,
+        observable_event_alignment: usize,
     },
     DestinationMisaligned {
         cache_line_pair_size: usize,
@@ -38,16 +38,16 @@ pub enum ShareableSpscRingBufferError {
     RingBufferFull,
 }
 
-impl Display for ShareableSpscRingBufferError {
+impl Display for ShareableObservableBufferError {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SizeIsZero => {
                 write!(f, "SIZE must not be zero")
             }
-            Self::IncompatibleSize { size, usize_size } => {
+            Self::IncompatibleSize { size, observable_event_size } => {
                 write!(
                     f,
-                    "SIZE ({size}) must be a multiple of size_of::<usize>() ({usize_size}) and SIZE / size_of::<usize>() must be a power of 2 in [4, u32::MAX]."
+                    "SIZE ({size}) must be a multiple of size_of::<ObservableEvent>() ({observable_event_size}) and SIZE / size_of::<ObservableEvent>() must be a power of 2 in [4, u32::MAX]."
                 )
             }
             Self::CacheLinePairSizeIsZero => {
@@ -64,11 +64,11 @@ impl Display for ShareableSpscRingBufferError {
             }
             Self::MisalignedCacheLinePairsUsize {
                 cache_line_pair_size,
-                usize_alignment,
+                observable_event_alignment,
             } => {
                 write!(
                     f,
-                    "CACHE_LINE_PAIR_SIZE ({cache_line_pair_size}) must be a multiple of align_of::<usize>() ({usize_alignment})."
+                    "CACHE_LINE_PAIR_SIZE ({cache_line_pair_size}) must be a multiple of align_of::<ObservableEvent>() ({observable_event_alignment})."
                 )
             }
             Self::DestinationMisaligned {
@@ -87,20 +87,20 @@ impl Display for ShareableSpscRingBufferError {
     }
 }
 
-impl Error for ShareableSpscRingBufferError {}
+impl Error for ShareableObservableBufferError {}
 
 /// # Notes
 /// - `SIZE` must be non-zero
-/// - `SIZE` must be a multiple of `size_of::<usize>()`
-/// - `SIZE / size_of::<usize>()` must not be greater than `u32::MAX`
-/// - `SIZE / size_of::<usize>()` must be at least 4
-/// - `SIZE / size_of::<usize>()` must be a power of 2
+/// - `SIZE` must be a multiple of `size_of::<ObservableEvent>()`
+/// - `SIZE / size_of::<ObservableEvent>()` must not be greater than `u32::MAX`
+/// - `SIZE / size_of::<ObservableEvent>()` must be at least 4
+/// - `SIZE / size_of::<ObservableEvent>()` must be a power of 2
 /// - `CACHE_LINE_PAIR_SIZE` must be non-zero
 /// - `CACHE_LINE_PAIR_SIZE` must be a multiple of `align_of::<UnsafeCell<ck::ck_ring_t>>()`
-/// - `CACHE_LINE_PAIR_SIZE` must be a multiple of `align_of::<usize>()`
+/// - `CACHE_LINE_PAIR_SIZE` must be a multiple of `align_of::<ObservableEvent>()`
 #[repr(C)]
 #[derive(HashedTypeDef)]
-pub struct ShareableSpscRingBuffer<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> {
+pub struct ShareableObservableBuffer<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> {
     ring: UnsafeCell<ck::ck_ring_t>,
     _mem0: UnsafeCell<[u8; CACHE_LINE_PAIR_SIZE]>,
     _mem1: UnsafeCell<[u8; SIZE]>,
@@ -108,7 +108,7 @@ pub struct ShareableSpscRingBuffer<const SIZE: usize, const CACHE_LINE_PAIR_SIZE
 }
 
 impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
-    ShareableSpscRingBuffer<SIZE, CACHE_LINE_PAIR_SIZE>
+    ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE>
 {
     /// # Notes
     /// - `dest` must be aligned to `CACHE_LINE_PAIR_SIZE`
@@ -116,49 +116,49 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
     pub fn init(dest: Pin<&mut MaybeUninit<Self>>) -> Result<&Self, DetailedError> {
         if SIZE == 0 {
             return Err(DetailedError::add_metadata(
-                ShareableSpscRingBufferError::SizeIsZero,
+                ShareableObservableBufferError::SizeIsZero,
             ));
         }
 
-        if !SIZE.is_multiple_of(size_of::<usize>())
-            || SIZE / size_of::<usize>() > u32::MAX as usize
-            || SIZE / size_of::<usize>() < 4
-            || !(SIZE / size_of::<usize>()).is_power_of_two() {
+        if !SIZE.is_multiple_of(size_of::<ObservableEvent>())
+            || SIZE / size_of::<ObservableEvent>() > u32::MAX as usize
+            || SIZE / size_of::<ObservableEvent>() < 4
+            || !(SIZE / size_of::<ObservableEvent>()).is_power_of_two() {
             return Err(DetailedError::add_metadata(
-                ShareableSpscRingBufferError::IncompatibleSize {
+                ShareableObservableBufferError::IncompatibleSize {
                     size: SIZE,
-                    usize_size: size_of::<usize>(),
+                    observable_event_size: size_of::<ObservableEvent>(),
                 },
             ));
         }
 
         if CACHE_LINE_PAIR_SIZE == 0 {
             return Err(DetailedError::add_metadata(
-                ShareableSpscRingBufferError::CacheLinePairSizeIsZero,
+                ShareableObservableBufferError::CacheLinePairSizeIsZero,
             ));
         }
 
         if !CACHE_LINE_PAIR_SIZE.is_multiple_of(align_of::<ck::ck_ring_t>()) {
             return Err(DetailedError::add_metadata(
-                ShareableSpscRingBufferError::MisalignedCacheLinePairsRing {
+                ShareableObservableBufferError::MisalignedCacheLinePairsRing {
                     cache_line_pair_size: CACHE_LINE_PAIR_SIZE,
                     ring_alignment: align_of::<ck::ck_ring_t>(),
                 },
             ));
         }
 
-        if !CACHE_LINE_PAIR_SIZE.is_multiple_of(align_of::<usize>()) {
+        if !CACHE_LINE_PAIR_SIZE.is_multiple_of(align_of::<ObservableEvent>()) {
             return Err(DetailedError::add_metadata(
-                ShareableSpscRingBufferError::MisalignedCacheLinePairsUsize {
+                ShareableObservableBufferError::MisalignedCacheLinePairsUsize {
                     cache_line_pair_size: CACHE_LINE_PAIR_SIZE,
-                    usize_alignment: align_of::<usize>(),
+                    observable_event_alignment: align_of::<ObservableEvent>(),
                 },
             ));
         }
 
         if !dest.as_ptr().addr().is_multiple_of(CACHE_LINE_PAIR_SIZE) {
             return Err(DetailedError::add_metadata(
-                ShareableSpscRingBufferError::DestinationMisaligned {
+                ShareableObservableBufferError::DestinationMisaligned {
                     cache_line_pair_size: CACHE_LINE_PAIR_SIZE,
                     dest_addr: dest.as_ptr().addr(),
                 },
@@ -175,7 +175,7 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
         //    dest aligns with the ring field in the struct.
         unsafe {
             #[allow(clippy::cast_possible_truncation)] // We checked this
-            ck::ck_ring_init(dest.cast(), (SIZE / size_of::<usize>()) as u32);
+            ck::ck_ring_init(dest.cast(), (SIZE / size_of::<ObservableEvent>()) as u32);
         }
 
         // SAFETY: Initialization can't fail
@@ -200,22 +200,22 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
     /// # Safety
     /// Only one thread of one process may ever call this method
     #[inline(always)]
-    pub unsafe fn enqueue(&self, value: usize) -> Result<(), ShareableSpscRingBufferError> {
+    pub unsafe fn enqueue(&self, mut value: ObservableEvent) -> Result<(), ShareableObservableBufferError> {
         match unsafe {
-            ck::ck_ring_enqueue_spsc(self.ring.get(), self.ptr_to_buffer().get().cast(), ptr::without_provenance(value))
+            ck::ck_ring_enqueue_spsc_garn(self.ring.get(), self.ptr_to_buffer().get().cast(), &raw mut value)
         } {
             true => Ok(()),
-            false => Err(ShareableSpscRingBufferError::RingBufferFull),
+            false => Err(ShareableObservableBufferError::RingBufferFull),
         }
     }
 
     /// # Safety
     /// Only one thread of one process may ever call this method
     #[inline(always)]
-    pub unsafe fn dequeue(&self) -> Option<usize> {
-        let mut value = MaybeUninit::<usize>::uninit();
+    pub unsafe fn dequeue(&self) -> Option<ObservableEvent> {
+        let mut value = MaybeUninit::<ObservableEvent>::uninit();
         match unsafe {
-            ck::ck_ring_dequeue_spsc(self.ring.get(), self.ptr_to_buffer().get().cast(), value.as_mut_ptr().cast())
+            ck::ck_ring_dequeue_spsc_garn(self.ring.get(), self.ptr_to_buffer().get().cast(), value.as_mut_ptr().cast())
         } {
             true => Some(unsafe { value.assume_init() }),
             false => None,
@@ -223,6 +223,6 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
     }
 }
 
-unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> Sync for ShareableSpscRingBuffer<SIZE, CACHE_LINE_PAIR_SIZE> {}
+unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> Sync for ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE> {}
 
-unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> ShmCompatible for ShareableSpscRingBuffer<SIZE, CACHE_LINE_PAIR_SIZE> {}
+unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> ShmCompatible for ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE> {}

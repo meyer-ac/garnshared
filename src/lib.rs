@@ -5,25 +5,37 @@
     //clippy::nursery,
     //clippy::cargo
 )]
+
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("this crate only supports 64-bit targets");
+
 extern crate core;
 
-pub mod ck {
-    #![allow(non_upper_case_globals)]
-    #![allow(non_camel_case_types)]
-    #![allow(non_snake_case)]
-    #![allow(clippy::pub_underscore_fields)]
+cfg_if::cfg_if! {
+    if #[cfg(not(cbindgen))] {
+        pub mod ck {
+            #![allow(non_upper_case_globals)]
+            #![allow(non_camel_case_types)]
+            #![allow(non_snake_case)]
+            #![allow(clippy::pub_underscore_fields)]
 
-    include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+            include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+        }
+
+        pub mod error_types;
+        pub mod welcome_protocol;
+        pub mod environment_protocol;
+        pub mod constants;
+        pub mod message_parser;
+        pub mod shareable_observable_buffer;
+        pub mod resource_id;
+    }
 }
 
-pub mod error_types;
-pub mod welcome_protocol;
-pub mod environment_protocol;
-pub mod constants;
+#[cfg(not(cbindgen))]
 pub mod util;
-pub mod message_parser;
-pub mod shareable_spsc_ring_buffer;
-pub mod resource_id;
+
+pub mod observable_event;
 
 cfg_if::cfg_if! {
     if #[cfg(target_os = "linux")] {
