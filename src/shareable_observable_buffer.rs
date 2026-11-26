@@ -1,15 +1,16 @@
-use std::cell::UnsafeCell;
 use crate::ck;
 use crate::error_types::DetailedError;
+use crate::linux::traits::ShmCompatible;
+use crate::observable_event::ObservableEvent;
+use hashed_type_def::{HashedTypeDef, start_hash_fnv1a};
+use std::cell::UnsafeCell;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::hint::cold_path;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::rc::Rc;
-use hashed_type_def::{start_hash_fnv1a, HashedTypeDef};
-use crate::linux::traits::ShmCompatible;
-use crate::observable_event::ObservableEvent;
 
 impl HashedTypeDef for ck::ck_ring_t {
     const TYPE_HASH_NATIVE: u128 = start_hash_fnv1a(b"ck::ck_ring_t");
@@ -44,7 +45,10 @@ impl Display for ShareableObservableBufferError {
             Self::SizeIsZero => {
                 write!(f, "SIZE must not be zero")
             }
-            Self::IncompatibleSize { size, observable_event_size } => {
+            Self::IncompatibleSize {
+                size,
+                observable_event_size,
+            } => {
                 write!(
                     f,
                     "SIZE ({size}) must be a multiple of size_of::<ObservableEvent>() ({observable_event_size}) and SIZE / size_of::<ObservableEvent>() must be a power of 2 in [4, u32::MAX]."
@@ -102,9 +106,9 @@ impl Error for ShareableObservableBufferError {}
 #[derive(HashedTypeDef)]
 pub struct ShareableObservableBuffer<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> {
     ring: UnsafeCell<ck::ck_ring_t>,
-    _mem0: UnsafeCell<[u8; CACHE_LINE_PAIR_SIZE]>,
-    _mem1: UnsafeCell<[u8; SIZE]>,
-    _marker: PhantomData<Rc<()>>
+    mem0: UnsafeCell<[u8; CACHE_LINE_PAIR_SIZE]>,
+    mem1: UnsafeCell<[u8; SIZE]>,
+    _marker: PhantomData<Rc<()>>,
 }
 
 impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
@@ -123,7 +127,8 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
         if !SIZE.is_multiple_of(size_of::<ObservableEvent>())
             || SIZE / size_of::<ObservableEvent>() > u32::MAX as usize
             || SIZE / size_of::<ObservableEvent>() < 4
-            || !(SIZE / size_of::<ObservableEvent>()).is_power_of_two() {
+            || !(SIZE / size_of::<ObservableEvent>()).is_power_of_two()
+        {
             return Err(DetailedError::add_metadata(
                 ShareableObservableBufferError::IncompatibleSize {
                     size: SIZE,
@@ -183,7 +188,7 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
     }
 
     fn ptr_to_buffer(&self) -> &UnsafeCell<[u8; SIZE]> {
-        let mut buffer = (&raw const self._mem0).cast::<u8>();
+        let mut buffer = (&raw const self.mem0).cast::<u8>();
         if !buffer.addr().is_multiple_of(CACHE_LINE_PAIR_SIZE) {
             // SAFETY: Address can't wrap because the upper half of
             //   the address space is reserved to the Linux kernel. The constructors guarantee that the
@@ -199,30 +204,51 @@ impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize>
 
     /// # Safety
     /// Only one thread of one process may ever call this method
+    #[allow(clippy::inline_always)]
     #[inline(always)]
-    pub unsafe fn enqueue(&self, mut value: ObservableEvent) -> Result<(), ShareableObservableBufferError> {
-        match unsafe {
-            ck::ck_ring_enqueue_spsc_garn(self.ring.get(), self.ptr_to_buffer().get().cast(), &raw mut value)
+    pub unsafe fn enqueue(
+        &self,
+        mut value: ObservableEvent,
+    ) -> Result<(), ShareableObservableBufferError> {
+        if unsafe {
+            ck::ck_ring_enqueue_spsc_garn(
+                self.ring.get(),
+                self.ptr_to_buffer().get().cast(),
+                &raw mut value,
+            )
         } {
-            true => Ok(()),
-            false => Err(ShareableObservableBufferError::RingBufferFull),
+            Ok(())
+        } else {
+            cold_path();
+            Err(ShareableObservableBufferError::RingBufferFull)
         }
     }
 
     /// # Safety
     /// Only one thread of one process may ever call this method
-    #[inline(always)]
+    #[inline]
     pub unsafe fn dequeue(&self) -> Option<ObservableEvent> {
         let mut value = MaybeUninit::<ObservableEvent>::uninit();
-        match unsafe {
-            ck::ck_ring_dequeue_spsc_garn(self.ring.get(), self.ptr_to_buffer().get().cast(), value.as_mut_ptr().cast())
+        if unsafe {
+            ck::ck_ring_dequeue_spsc_garn(
+                self.ring.get(),
+                self.ptr_to_buffer().get().cast(),
+                value.as_mut_ptr().cast(),
+            )
         } {
-            true => Some(unsafe { value.assume_init() }),
-            false => None,
+            Some(unsafe { value.assume_init() })
+        } else {
+            None
         }
     }
 }
 
-unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> Sync for ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE> {}
+unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> Sync
+    for ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE>
+{
+}
 
-unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> ShmCompatible for ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE> {}
+unsafe impl<const SIZE: usize, const CACHE_LINE_PAIR_SIZE: usize> ShmCompatible
+    for ShareableObservableBuffer<SIZE, CACHE_LINE_PAIR_SIZE>
+{
+}

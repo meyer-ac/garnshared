@@ -27,24 +27,24 @@ fn run(cmd: &mut Command) {
     assert!(status.success(), "command failed: {:?}", cmd);
 }
 
-fn prepare_dirs(cc_build: &mut Build, src: &PathBuf, build: &PathBuf, install: &PathBuf, include: &PathBuf) {
+fn prepare_dirs(cc_build: &mut Build, src: &Path, build: &Path, install: &Path, include: &Path) {
     let ck_configure = src.join("configure");
     if !ck_configure.exists() {
         panic!("{} does not exists. Run `git submodule update --init`.", ck_configure.display());
     }
 
-    let _ = fs::remove_dir_all(&build);
-    copy_dir(&src, &build).expect("copy ck sources");
+    let _ = fs::remove_dir_all(build);
+    copy_dir(src, build).expect("copy ck sources");
 
     run(Command::new("./configure")
-        .current_dir(&build)
+        .current_dir(build)
         .env_remove("PROFILE")
         .env("CC", cc_build.get_compiler().path())
         .arg(format!("--prefix={}", install.display())));
     run(Command::new("make")
-        .current_dir(&build));
+        .current_dir(build));
     run(Command::new("make")
-        .current_dir(&build)
+        .current_dir(build)
         .arg("install"));
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
@@ -52,7 +52,7 @@ fn prepare_dirs(cc_build: &mut Build, src: &PathBuf, build: &PathBuf, install: &
     println!("cargo:include={}", include.display());
 }
 
-fn generate_c_bindings(manifest: &PathBuf, cbindgen_config: &PathBuf, out_dir: &PathBuf, out_filename: &str) {
+fn generate_c_bindings(manifest: &Path, cbindgen_config: &Path, out_dir: &Path, out_filename: &str) {
     let config = cbindgen::Config::from_file(cbindgen_config)
         .expect("open cbindgen config");
 
@@ -64,11 +64,11 @@ fn generate_c_bindings(manifest: &PathBuf, cbindgen_config: &PathBuf, out_dir: &
         .write_to_file(out_dir.join(out_filename));
 }
 
-fn copy_custom_ring_header(header: &PathBuf, dest: &PathBuf) {
+fn copy_custom_ring_header(header: &Path, dest: &Path) {
     fs::copy(header, dest.join(header.file_name().unwrap())).expect("copy custom ring header");
 }
 
-fn build_ck(cc_build: &mut Build, out: &PathBuf, include: &PathBuf, custom_ring_header: &OsStr) {
+fn build_ck(cc_build: &mut Build, out: &Path, include: &Path, custom_ring_header: &OsStr) {
     let bindings = bindgen::Builder::default()
         .header(include.join(custom_ring_header).to_str().unwrap())
         .clang_arg(format!("-I{}", include.display()))
@@ -89,7 +89,7 @@ fn build_ck(cc_build: &mut Build, out: &PathBuf, include: &PathBuf, custom_ring_
 
     cc_build
         .file(out.join("extern.c"))
-        .include(&include)
+        .include(include)
         .compile("ck_extern");
 }
 
@@ -113,9 +113,9 @@ fn main() {
 
     prepare_dirs(&mut cc_build, &src, &build, &install, &include);
 
-    generate_c_bindings(&manifest, &cbindgen_config, &include, &c_bindings_filename);
+    generate_c_bindings(&manifest, &cbindgen_config, &include, c_bindings_filename);
 
     copy_custom_ring_header(&custom_ring_header, &include);
 
-    build_ck(&mut cc_build, &out, &include, &custom_ring_header.file_name().unwrap());
+    build_ck(&mut cc_build, &out, &include, custom_ring_header.file_name().unwrap());
 }

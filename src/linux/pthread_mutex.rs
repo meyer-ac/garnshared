@@ -13,6 +13,7 @@ use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::ptr;
 use crate::pthread_result_detailed;
+use crate::resource_id::ResourceId;
 
 #[repr(transparent)]
 pub struct PthreadMutexT(pthread_mutex_t);
@@ -23,17 +24,18 @@ impl HashedTypeDef for PthreadMutexT {
 
 /// This type provides a scaffolding and is meant to be specialized in the `libgarn` crate, i.e.
 /// be equipped with the necessary interface.
-#[repr(transparent)]
+#[repr(C)]
 #[derive(HashedTypeDef)]
 pub struct PthreadMutex {
     pub mutex: UnsafeCell<PthreadMutexT>,
+    resource_id: ResourceId,
     _pin: PhantomPinned,
 }
 
 impl PthreadMutex {
     /// # Note
     /// * on `Err`, the caller must treat dest as uninitialized.
-    pub fn init(dest: Pin<&mut MaybeUninit<Self>>) -> Result<&Self, DetailedError> {
+    pub fn init(dest: Pin<&mut MaybeUninit<Self>>, resource_id: ResourceId) -> Result<&Self, DetailedError> {
         let mut attr = MaybeUninit::uninit();
         // SAFETY: MaybeUninit guarantees validity, writeability, size and align of attr
         pthread_result_detailed!(unsafe {pthread_mutexattr_init(attr.as_mut_ptr())})?;
@@ -80,7 +82,21 @@ impl PthreadMutex {
             // Doesn't really matter if this fails, the mutex is already up and running
             let _ = pthread_mutexattr_destroy(attr.as_mut_ptr());
         }
+
+        // SAFETY: dest is still valid, large enough and aligned
+        // We only dereference to obtain a pointer to the resource_id field, not to
+        // access the uninitialized memory.
+        let id_ptr = unsafe { ptr::addr_of_mut!((*dest).resource_id) }.cast::<ResourceId>();
+        // SAFETY: id_ptr is valid and properly aligned
+        unsafe {
+            id_ptr.write(resource_id);
+        }
+
         init_result
+    }
+
+    pub fn resource_id(&self) -> ResourceId {
+        self.resource_id
     }
 }
 
